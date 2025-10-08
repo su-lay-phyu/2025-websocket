@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8"/>
+    <title>WebSocket Chat</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"/>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+</head>
+
+<body>
+<div class="container mt-4">
+    <h1>WebSocket Chat</h1>
+
+    <!-- Signup -->
+    <form id="signup-form" class="mb-2">
+        <input type="text" id="signup-username" placeholder="New username" required>
+        <input type="password" id="signup-password" placeholder="Password" required>
+        <button type="submit">Signup</button>
+    </form>
+
+    <!-- Login -->
+    <form id="login-form" class="mb-2">
+        <input type="text" id="login-username" placeholder="Username" required>
+        <input type="password" id="login-password" placeholder="Password" required>
+        <button type="submit">Login</button>
+    </form>
+
+    <!-- Connect -->
+    <button id="connect" class="btn btn-success mb-2 d-none">Connect</button>
+
+    <!-- Send Message -->
+    <form id="send-form" class="mb-2">
+        <input type="text" id="recipient" placeholder="Recipient username" required>
+        <input type="text" id="message" placeholder="Message" required>
+        <button type="submit" disabled>Send</button>
+    </form>
+
+    <!-- Messages -->
+    <table class="table table-striped">
+        <thead>
+        <tr><th>Message</th><th>From</th></tr>
+        </thead>
+        <tbody id="messages"></tbody>
+    </table>
+</div>
+
+<script>
+    let stompClient = null;
+
+    // Helpers
+    function getToken() { return localStorage.getItem("token"); }
+    function getUsername() { return localStorage.getItem("username"); }
+    function setConnected() {
+        $("#connect").text("Connected").attr("disabled", true);
+        $("#send-form button").attr("disabled", false);
+    }
+
+    // --- SIGNUP ---
+    $("#signup-form").submit((e) => {
+        e.preventDefault();
+        fetch("http://localhost:8080/api/auth/signup", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+                username: $("#signup-username").val(),
+                password: $("#signup-password").val()
+            })
+        }).then(res => {
+            if (res.ok) alert("Signup success! Now login.");
+            else alert("Signup failed.");
+        }).catch(err => console.error("Signup error:", err));
+    });
+
+    // --- LOGIN ---
+    $("#login-form").submit((e) => {
+        e.preventDefault();
+        fetch("http://localhost:8080/api/auth/login", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+                username: $("#login-username").val(),
+                password: $("#login-password").val()
+            })
+        }).then(res => res.json())
+          .then(data => {
+              if (!data.token) {
+                  alert("Invalid login response");
+                  return;
+              }
+              localStorage.setItem("token", data.token);
+              localStorage.setItem("username", $("#login-username").val());
+              $("#signup-form, #login-form").hide();
+              $("#connect").removeClass("d-none");
+          })
+          .catch(err => console.error("Login error:", err));
+    });
+
+    // --- CONNECT WEBSOCKET ---
+    $("#connect").click(() => {
+        const socket = new SockJS("http://localhost:8080/ws");  // matches your backend
+        stompClient = Stomp.over(socket);
+        stompClient.debug = null; // disable spam logs
+
+        stompClient.connect(
+            { Authorization: "Bearer " + getToken() },
+            (frame) => {
+                console.log("Connected: " + frame);
+                setConnected();
+
+                // Subscribe to personal queue
+                stompClient.subscribe("/user/queue/messages", (msg) => {
+                    const data = JSON.parse(msg.body);
+                    console.log("New message:", data);
+                    $("#messages").append(`<tr><td>${data.message}</td><td>${data.from}</td></tr>`);
+                });
+            },
+            (error) => {
+                console.error("WebSocket connection error:", error);
+                alert("Connection failed. Check token/backend logs.");
+            }
+        );
+    });
+
+    // --- SEND MESSAGE ---
+    $("#send-form").submit((e) => {
+        e.preventDefault();
+        stompClient.send("/app/chat", {}, JSON.stringify({
+            to: $("#recipient").val(),
+            message: $("#message").val()
+        }));
+        $("#recipient").val("");
+        $("#message").val("");
+    });
+</script>
+</body>
+</html>
