@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 
@@ -16,13 +17,20 @@ import java.util.List;
 @Data
 @Builder
 @Entity
+@Table(name="users")
 public class User implements UserDetails {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-    private String name;
     private String username;
+    private String displayName;
     private String password;
+    private String profileImage;
+    @Enumerated(EnumType.STRING)
+    private OnlineStatus onlineStatus;
+    private Instant lastSeen;
+    private Instant createdAt;
+    private Instant updatedAt;
     @Enumerated(value = EnumType.STRING)
     private UserRole role;
 

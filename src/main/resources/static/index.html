@@ -61,7 +61,7 @@
     // --- SIGNUP ---
     $("#signup-form").submit((e) => {
         e.preventDefault();
-        fetch("http://localhost:8080/api/auth/signup", {
+        fetch("http://192.168.0.111:8080/api/auth/signup", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({
@@ -77,7 +77,7 @@
     // --- LOGIN ---
     $("#login-form").submit((e) => {
         e.preventDefault();
-        fetch("http://localhost:8080/api/auth/login", {
+        fetch("http://192.168.0.111:8080/api/auth/login", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({
@@ -100,38 +100,85 @@
 
     // --- CONNECT WEBSOCKET ---
     $("#connect").click(() => {
-        const socket = new SockJS("http://localhost:8080/ws");  // matches your backend
-        stompClient = Stomp.over(socket);
-        stompClient.debug = null; // disable spam logs
+        const token = getToken();
 
+        if (!token) {
+            alert("You must log in first!");
+            return;
+
+        }
+
+        const socket = new SockJS("http://192.168.0.111:8080/ws");
+        stompClient = Stomp.over(socket);
+
+        // Optional: comment this line if you need to debug connection issues
+        stompClient.debug = null;
+
+        // Connect with JWT header
         stompClient.connect(
-            { Authorization: "Bearer " + getToken() },
+            { Authorization: "Bearer " + token },
             (frame) => {
-                console.log("Connected: " + frame);
+                console.log("✅ Connected as:", getUsername(), "| Frame:", frame);
                 setConnected();
 
-                // Subscribe to personal queue
+                // subscribe to the personal user queue (private)
                 stompClient.subscribe("/user/queue/messages", (msg) => {
-                    const data = JSON.parse(msg.body);
-                    console.log("New message:", data);
-                    $("#messages").append(`<tr><td>${data.message}</td><td>${data.from}</td></tr>`);
+                    try {
+                        const data = JSON.parse(msg.body);
+                        console.log("📩 New private message:", data);
+
+                        $("#messages").append(`
+                        <tr>
+                            <td>${data.message}</td>
+                            <td>${data.from}</td>
+                        </tr>
+                    `);
+                    } catch (err) {
+                        console.error("Failed to parse message:", msg.body, err);
+                    }
                 });
+
+                // confirm visually
+                $("#messages").append(`
+                <tr><td colspan="2"><b>Connected as ${getUsername()}</b></td></tr>
+            `);
             },
             (error) => {
-                console.error("WebSocket connection error:", error);
-                alert("Connection failed. Check token/backend logs.");
+                console.error("❌ WebSocket connection error:", error);
+                alert("WebSocket connection failed — check token or backend logs.");
             }
         );
     });
 
+
     // --- SEND MESSAGE ---
     $("#send-form").submit((e) => {
         e.preventDefault();
-        stompClient.send("/app/chat", {}, JSON.stringify({
-            to: $("#recipient").val(),
-            message: $("#message").val()
-        }));
-        $("#recipient").val("");
+
+        const recipient = $("#recipient").val().trim();
+        const messageText = $("#message").val().trim();
+
+        // ✅ 1. Validation
+        if (!recipient || !messageText) {
+            alert("Recipient and message cannot be empty!");
+            return;
+        }
+
+        if (!stompClient || !stompClient.connected) {
+            alert("Not connected to WebSocket yet!");
+            return;
+        }
+
+        // ✅ 2. Construct message object
+        const message = {
+            to: recipient,
+            message: messageText
+        };
+
+        // ✅ 3. Send message to backend (Spring controller handles this at @MessageMapping("/chat"))
+        stompClient.send("/app/chat", {}, JSON.stringify(message));
+
+        // ✅ 4. Clear input fields
         $("#message").val("");
     });
 </script>

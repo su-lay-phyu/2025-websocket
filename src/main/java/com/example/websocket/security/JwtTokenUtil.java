@@ -47,6 +47,7 @@ public class JwtTokenUtil {
         return jwtBuilder.sign(algorithm);
 
     }
+
     public DecodedJWT decodeJwt(String token)throws TokenExpiredException
     {
         Algorithm algorithm=Algorithm.HMAC256(SECRET_KEY);

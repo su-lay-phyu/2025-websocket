@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <title>Telegram-style Chat Tester</title>
+
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"/>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+
+    <style>
+        :root{
+            --sidebar-w: 300px;
+            --accent: #0d6efd;
+            --bg: #0f1720;
+            --panel: #0b1220;
+            --muted: #9aa4b2;
+            --msg-me: #2b8cff;
+            --msg-other: #1f2833;
+            --white: #eaf2ff;
+        }
+        html,body { height:100%; margin:0; font-family:Inter,system-ui,Arial; background:var(--bg); color:var(--white); }
+        .app {
+            display:flex; height:100vh; gap:12px; padding:12px;
+        }
+
+        /* Sidebar */
+        .sidebar {
+            width: var(--sidebar-w);
+            background: linear-gradient(180deg,#071024,#081226);
+            border-radius:8px;
+            padding:12px;
+            box-shadow:0 8px 24px rgba(0,0,0,0.6);
+            display:flex; flex-direction:column;
+        }
+        .sidebar .me {
+            display:flex; gap:10px; align-items:center; margin-bottom:12px;
+        }
+        .avatar {
+            width:44px; height:44px; border-radius:50%; background:linear-gradient(135deg,var(--accent),#6ea8ff); display:flex;align-items:center;justify-content:center;color:white;font-weight:700;
+        }
+        .search {
+            margin-bottom:10px;
+        }
+        .conversations {
+            overflow:auto; flex:1; padding-right:6px;
+        }
+        .conv-item {
+            display:flex; gap:10px; align-items:center; padding:10px; border-radius:8px; cursor:pointer;
+        }
+        .conv-item:hover { background: rgba(255,255,255,0.02); }
+        .conv-item.active { background: rgba(255,255,255,0.03); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.01); }
+
+        .conv-name { font-weight:600; }
+        .conv-last { font-size:12px; color:var(--muted); }
+
+        /* Main chat panel */
+        .chat-panel {
+            flex:1; display:flex; flex-direction:column; border-radius:8px; overflow:hidden; background: linear-gradient(180deg,#071427,#071828); box-shadow:0 8px 24px rgba(0,0,0,0.6);
+        }
+        .chat-header { padding:12px 16px; display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid rgba(255,255,255,0.03); }
+        .chat-header .title { display:flex; gap:12px; align-items:center; }
+        .chat-header .status { font-size:12px; color:var(--muted); }
+
+        .messages {
+            padding:18px;
+            flex:1;
+            overflow:auto;
+            display:flex;
+            flex-direction:column;
+            gap:8px;
+            background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect fill="%23070b10" width="20" height="20"/></svg>') center/cover;
+        }
+
+        .bubble {
+            max-width:72%;
+            padding:10px 14px;
+            border-radius:14px;
+            line-height:1.25;
+            color:var(--white);
+            display:inline-block;
+            position:relative;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+        }
+
+        .bubble.me {
+            align-self:flex-end;
+            background: linear-gradient(180deg,var(--msg-me),#0a5edc);
+            border-bottom-right-radius:4px;
+        }
+        .bubble.them {
+            align-self:flex-start;
+            background: linear-gradient(180deg,var(--msg-other),#12202a);
+            border-bottom-left-radius:4px;
+        }
+        .meta { font-size:11px; color:var(--muted); margin-top:6px; display:flex; gap:8px; justify-content:flex-end; }
+
+        .composer {
+            display:flex; gap:8px; padding:12px; border-top:1px solid rgba(255,255,255,0.03); background:linear-gradient(180deg,#071226,#071321);
+        }
+        .composer input { flex:1; padding:10px 12px; border-radius:8px; border:none; background:rgba(255,255,255,0.03); color:var(--white); }
+        .composer button { min-width:110px; }
+
+        /* small util */
+        .muted { color:var(--muted); font-size:13px; }
+        .small { font-size:12px; color:var(--muted); }
+    </style>
+</head>
+<body>
+
+<div class="app container-fluid">
+    <!-- Sidebar -->
+    <div class="sidebar">
+        <div class="me">
+            <div class="avatar" id="myAvatar">U</div>
+            <div>
+                <div id="myName" style="font-weight:700">Guest</div>
+                <div class="small" id="myStatus">Not logged in</div>
+            </div>
+        </div>
+
+        <!-- Auth forms -->
+        <div id="authArea" style="margin-bottom:10px;">
+            <input id="signupUsername" class="form-control mb-1" placeholder="Signup username" />
+            <input id="signupPassword" class="form-control mb-1" placeholder="Password" type="password" />
+            <div class="d-grid gap-2 mb-2">
+                <button id="signupBtn" class="btn btn-outline-primary btn-sm">Signup</button>
+            </div>
+
+            <input id="loginUsername" class="form-control mb-1" placeholder="Login username" />
+            <input id="loginPassword" class="form-control mb-1" placeholder="Password" type="password" />
+            <div class="d-grid gap-2">
+                <button id="loginBtn" class="btn btn-primary btn-sm">Login</button>
+            </div>
+        </div>
+
+        <hr style="border-color:rgba(255,255,255,0.03)" />
+
+        <div class="d-flex mb-2">
+            <input id="searchConv" class="form-control form-control-sm" placeholder="Search conversations..." />
+            <button id="newConvBtn" class="btn btn-sm btn-outline-light ms-2">New</button>
+        </div>
+
+        <div class="conversations" id="convList"></div>
+
+        <div style="margin-top:8px" class="small muted">Backend: <span id="apiBase"></span></div>
+    </div>
+
+    <!-- Chat panel -->
+    <div class="chat-panel">
+        <div class="chat-header">
+            <div class="title">
+                <div class="avatar" id="chatAvatar">C</div>
+                <div>
+                    <div id="chatName">Select a conversation</div>
+                    <div class="status small" id="chatStatus">—</div>
+                </div>
+            </div>
+            <div id="chatActions" class="small muted"> </div>
+        </div>
+
+        <div class="messages" id="messagesArea">
+            <div class="muted small text-center">Open or create a conversation to start</div>
+        </div>
+
+        <div class="composer">
+            <input id="toInput" class="form-control" placeholder="Recipient username (for new conv)"/>
+            <input id="textInput" class="form-control" placeholder="Type your message..." />
+            <button id="sendBtn" class="btn btn-primary" disabled>Send</button>
+        </div>
+    </div>
+</div>
+<div><button id="logout" class="btn btn-danger w-100 mb-2">Logout</button></div>
+
+<script>
+    /*  ----- CONFIG ----- */
+    const API_BASE = "http://192.168.0.111:8080"; // <<== CHANGE to your backend base
+    document.getElementById('apiBase').textContent = API_BASE;
+
+    /* REST endpoints used (adjust if different):
+      POST  /api/auth/signup                {username,password} -> 201
+      POST  /api/auth/login                 {username,password} -> { token, userId, username }
+      GET   /api/conversations              Authorization: Bearer <token>  -> [ { id, name, lastMessage, participants } ]
+      POST  /api/conversations              { participantUsername } -> { id, name, participants }
+      GET   /api/conversations/{id}/messages  -> [ { id, conversationId, sender, senderId, content, timestamp } ]
+      WebSocket STOMP endpoint: /ws        (SockJS)
+      STOMP send destination for messages: /app/chat.send  (server @MessageMapping)
+      Incoming messages to user via: /user/queue/messages
+    */
+
+    /* ----- STATE ----- */
+    let token = localStorage.getItem('token') || null;
+    let me = { id: null, username: localStorage.getItem('username') || null };
+    let stompClient = null;
+
+    let conversations = []; // list of conv objects from server
+    let activeConversationId = null;
+
+    /* ----- UTIL ----- */
+    function setToken(t) {
+        token = t;
+        if (t) localStorage.setItem('token', t);
+        else localStorage.removeItem('token');
+    }
+    function setMeUsername(name) {
+        me.username = name;
+        if (name) localStorage.setItem('username', name);
+        else localStorage.removeItem('username');
+    }
+
+    /* quick fetch wrapper */
+    async function apiFetch(path, opts = {}) {
+        const headers = opts.headers || {};
+        headers['Content-Type'] = headers['Content-Type'] || 'application/json';
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+        const res = await fetch(API_BASE + path, { ...opts, headers });
+        if (!res.ok) {
+            const t = await res.text();
+            throw new Error(res.status + ' ' + t);
+        }
+        const text = await res.text();
+        try { return JSON.parse(text); } catch { return text; }
+    }
+
+    /* format time */
+    function fmtTime(ts) {
+        const d = new Date(ts);
+        return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    }
+
+    /* ----- UI HELPERS ----- */
+    function showMyInfo() {
+        document.getElementById('myName').textContent = me.username || 'Guest';
+        document.getElementById('myStatus').textContent = token ? 'Logged in' : 'Not logged in';
+        document.getElementById('myAvatar').textContent = (me.username || 'G').substr(0,1).toUpperCase();
+    }
+
+    function renderConversations(list) {
+        const el = document.getElementById('convList');
+        el.innerHTML = '';
+        list.forEach(conv => {
+            const row = document.createElement('div');
+            row.className = 'conv-item';
+            if (conv.id === activeConversationId) row.classList.add('active');
+            row.dataset.convId = conv.id;
+
+            const name = document.createElement('div');
+            name.style.flex = '1';
+            name.innerHTML = `<div class="conv-name">${conv.name || ('Chat #' + conv.id)}</div>
+                      <div class="conv-last">${conv.lastMessage ? (conv.lastMessage.content.substring(0,60) + ' • ' + fmtTime(conv.lastMessage.timestamp)) : '<span class="muted small">no messages</span>'}</div>`;
+            row.appendChild(name);
+
+            row.addEventListener('click', () => openConversation(conv.id));
+            el.appendChild(row);
+        });
+    }
+
+    function addMessageToUI(msg, mine=false) {
+        const area = document.getElementById('messagesArea');
+        // remove "empty" placeholder
+        if (area.children.length === 1 && area.children[0].classList && area.children[0].classList.contains('muted')) {
+            area.innerHTML = '';
+        }
+        const div = document.createElement('div');
+        div.className = 'bubble ' + (mine ? 'me' : 'them');
+        div.innerHTML = `<div>${escapeHtml(msg.content)}</div>
+                   <div class="meta">${escapeHtml(msg.sender)} • ${fmtTime(msg.timestamp)}</div>`;
+        area.appendChild(div);
+        area.scrollTop = area.scrollHeight;
+    }
+
+    function escapeHtml(s = '') {
+        return (''+s).replace(/[&<>"']/g, (m) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]));
+    }
+
+    /* ----- AUTH ----- */
+    document.getElementById('signupBtn').addEventListener('click', async () => {
+        const u = document.getElementById('signupUsername').value.trim();
+        const p = document.getElementById('signupPassword').value;
+        if (!u || !p) return alert('username/password required');
+        try {
+            await apiFetch('/api/auth/signup', { method: 'POST', body: JSON.stringify({ username: u, password: p })});
+            alert('Signup ok — now login');
+        } catch (err) { alert('Signup failed: ' + err.message); }
+    });
+
+    document.getElementById('loginBtn').addEventListener('click', async () => {
+        const u = document.getElementById('loginUsername').value.trim();
+        const p = document.getElementById('loginPassword').value;
+        if (!u || !p) return alert('username/password required');
+        try {
+            const res = await apiFetch('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: u, password: p })});
+            if (!res.token) throw new Error('no token');
+            setToken(res.token);
+            setMeUsername(res.username || u);
+            showMyInfo();
+            await loadConversations();
+            document.getElementById('authArea').style.display = 'none';
+            document.getElementById('toInput').value = '';
+            connectSocket();
+        } catch (err) {
+            alert('Login failed: ' + err.message);
+        }
+    });
+
+    /* ----- CONVERSATIONS ----- */
+    async function loadConversations() {
+        try {
+            const list = await apiFetch('/api/conversations'); // expect array
+            conversations = list;
+            renderConversations(conversations);
+        } catch (err) {
+            console.error('loadConversations', err);
+        }
+    }
+
+    document.getElementById('newConvBtn').addEventListener('click', async () => {
+        const username = prompt('Start chat with (username):');
+        if (!username) return;
+        try {
+            const newConv = await apiFetch('/api/conversations', { method: 'POST', body: JSON.stringify({ participantUsername: username })});
+            await loadConversations();
+            openConversation(newConv.id);
+        } catch (err) {
+            alert('Create conversation failed: ' + err.message);
+        }
+    });
+
+    /* ----- OPEN CONVERSATION + LOAD MESSAGES ----- */
+    async function openConversation(convId) {
+        activeConversationId = convId;
+        document.getElementById('chatName').textContent = 'Loading...';
+        document.getElementById('messagesArea').innerHTML = '<div class="muted small text-center">Loading messages...</div>';
+        try {
+            // load messages
+            const msgs = await apiFetch(`/api/conversations/${convId}/messages`);
+            // update header info from conversations array
+            const conv = conversations.find(c => c.id === convId) || {};
+            document.getElementById('chatName').textContent = conv.name || ('Chat ' + convId);
+            document.getElementById('chatAvatar').textContent = (conv.name || 'C').substr(0,1).toUpperCase();
+
+            // render
+            document.getElementById('messagesArea').innerHTML = '';
+            msgs.forEach(m => addMessageToUI(m, m.sender === me.username));
+            // enable composer
+            document.getElementById('sendBtn').disabled = false;
+            document.getElementById('toInput').value = '';
+            document.getElementById('textInput').focus();
+            // mark as read etc. could call endpoint
+        } catch (err) {
+            console.error('openConversation', err);
+            document.getElementById('messagesArea').innerHTML = '<div class="muted small text-center">Failed to load messages</div>';
+        }
+    }
+
+    /* ----- WEBSOCKET (STOMP) ----- */
+    function connectSocket() {
+        if (!token) return console.warn('no token');
+        if (stompClient && stompClient.connected) return;
+
+        const sock = new SockJS(API_BASE + '/ws');
+        stompClient = Stomp.over(sock);
+        stompClient.debug = null;
+
+        stompClient.connect({ Authorization: 'Bearer ' + token }, function(frame) {
+            console.log('STOMP connected', frame);
+            // subscribe for personal messages
+            stompClient.subscribe('/user/queue/messages', (msg) => {
+                try {
+                    const data = JSON.parse(msg.body);
+                    // data should contain at least: conversationId, sender, content, timestamp
+                    console.log('incoming', data);
+
+                    // if conversation is not in list, optionally load conversations
+                    if (!conversations.find(c => c.id === data.conversationId)) {
+                        // refresh list
+                        loadConversations();
+                    } else {
+                        // update lastMessage in conversations array
+                        conversations = conversations.map(c => c.id === data.conversationId ? ({ ...c, lastMessage: { content: data.content, timestamp: data.timestamp }}) : c);
+                        renderConversations(conversations);
+                    }
+
+                    // if active conversation, append to UI
+                    if (activeConversationId === data.conversationId) {
+                        addMessageToUI({ content: data.content, sender: data.sender, timestamp: data.timestamp }, data.sender === me.username);
+                    } else {
+                        // show notification badge (simple): prefix conv name with "*"
+                        // you can add unread counts in server response and render
+                        const convEl = document.querySelector(`.conv-item[data-conv-id="${data.conversationId}"] .conv-name`);
+                        if (convEl) convEl.innerHTML = convEl.innerHTML + ' • <span style="color:var(--accent)">new</span>';
+                    }
+                } catch (err) {
+                    console.error('failed parse msg', err, msg.body);
+                }
+            });
+        }, function(err) {
+            console.error('stomp err', err);
+            // optionally attempt reconnect
+        });
+    }
+
+    /* ----- SENDING MESSAGES ----- */
+    document.getElementById('sendBtn').addEventListener('click', sendMessage);
+    document.getElementById('textInput').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    });
+
+    async function sendMessage() {
+        const text = document.getElementById('textInput').value.trim();
+        const toInput = document.getElementById('toInput').value.trim();
+
+        if (!text) return;
+        if (!activeConversationId && !toInput) {
+            alert('Select or create a conversation, or set recipient username in left input');
+            return;
+        }
+
+        // If no active conversation but user typed a recipient, create or find one:
+        let convId = activeConversationId;
+        if (!convId && toInput) {
+            try {
+                const newConv = await apiFetch('/api/conversations', { method: 'POST', body: JSON.stringify({ participantUsername: toInput })});
+                convId = newConv.id;
+                await loadConversations();
+                openConversation(convId);
+            } catch (err) { return alert('Create conv failed: ' + err.message); }
+        }
+
+        // Build message DTO - adapt field names to your server @MessageMapping
+        const dto = {
+            conversationId: convId,
+            content: text
+        };
+
+        // Send via STOMP; ensure server handles /app/chat.send mapping
+        if (stompClient && stompClient.connected) {
+            stompClient.send('/app/chat.send', {}, JSON.stringify(dto));
+            // show locally
+            addMessageToUI({ content: text, sender: me.username, timestamp: Date.now() }, true);
+            document.getElementById('textInput').value = '';
+        } else {
+            alert('WebSocket not connected');
+        }
+    }
+
+    /* ----- Init on load ----- */
+    (function init() {
+        showMyInfo();
+        if (token) {
+            // try to load conversations and connect
+            loadConversations();
+            connectSocket();
+            document.getElementById('authArea').style.display = 'none';
+        }
+    })();
+    $("#logout").click(() => {
+        // Clear stored token and username
+        localStorage.removeItem("token");
+        localStorage.removeItem("username");
+
+        // Disconnect WebSocket
+        if (stompClient) {
+            stompClient.disconnect(() => {
+                console.log("Disconnected");
+            });
+            stompClient = null;
+        }
+
+        // Reset UI
+        $("#signup-form, #login-form").show();
+        $("#connect").addClass("d-none").text("Connect WebSocket").attr("disabled", false);
+        $("#send-form button").attr("disabled", true);
+        $("#chat-box").empty();
+    });
+
+</script>
+
+</body>
+</html>
