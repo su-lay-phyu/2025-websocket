@@ -1,5 +1,6 @@
 package com.example.websocket.model.entities;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,7 @@ public class ChatMessage {
     private MessageStatus status;
     @ManyToOne
     @JoinColumn(name="room_id")
+    @JsonIgnore
     private ChatRoom room;
     private String content;
     private Timestamp timestamp;

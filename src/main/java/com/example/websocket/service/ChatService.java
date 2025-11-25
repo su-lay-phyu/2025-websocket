@@ -1,10 +1,9 @@
 package com.example.websocket.service;
 
-import com.example.websocket.model.entities.ChatMessage;
-import com.example.websocket.model.entities.ChatRoom;
-import com.example.websocket.model.entities.Message;
-import com.example.websocket.model.entities.User;
+import com.example.websocket.model.dtos.ChatMessageDTO;
+import com.example.websocket.model.entities.*;
 import com.example.websocket.model.exceptions.BadRequestException;
+import com.example.websocket.model.mapper.ChatMessageMapper;
 import com.example.websocket.model.requests.ChatMessageRequest;
 import com.example.websocket.repository.ChatMessageRepository;
 import com.example.websocket.repository.ChatRoomRepository;
@@ -12,31 +11,51 @@ import com.example.websocket.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.stream.Collectors;
+
 @Service
 @RequiredArgsConstructor
 public class ChatService {
     private final ChatRoomRepository chatRoomRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final UserRepository userRepository;
+    private final ChatMessageMapper chatMessageMapper;
 
 
-    public ChatMessage createMessage(ChatMessageRequest request, String name) {
-        User sender=userRepository.findByUsername(name).orElseThrow(()->new BadRequestException("Sender not Found"));
-        User recipient=userRepository.findByUsername(request.getRecipient()).orElseThrow(()->new BadRequestException("Recipient not found"));
-        ChatRoom chatRoom=chatRoomRepository.findBetween(sender.getId(),recipient.getId())
-                .orElseGet(()->{
-                    ChatRoom c=new ChatRoom();
+    public ChatMessageDTO createMessage(ChatMessageRequest request, String name) {
+        User sender = userRepository.findByUsername(name)
+                .orElseThrow(() -> new BadRequestException("Sender not Found"));
+        User recipient = userRepository.findByUsername(request.getRecipient())
+                .orElseThrow(() -> new BadRequestException("Recipient not found"));
+
+        ChatRoom chatRoom = chatRoomRepository.findBetween(sender.getId(), recipient.getId())
+                .orElseGet(() -> {
+                    ChatRoom c = new ChatRoom();
                     c.setUser1(sender);
                     c.setUser2(recipient);
                     return chatRoomRepository.save(c);
                 });
-        ChatMessage message=new ChatMessage();
+
+        ChatMessage message = new ChatMessage();
         message.setRoom(chatRoom);
+        message.setSender(sender);
+        message.setRecipient(recipient);
         message.setContent(request.getContent());
-        message=chatMessageRepository.save(message);
+        message.setTimestamp(Timestamp.from(Instant.now()));
+        message.setStatus(MessageStatus.SENT);
+
+        message = chatMessageRepository.save(message);
 
         chatRoom.setLastMessage(message);
         chatRoomRepository.save(chatRoom);
-        return message;
+        return chatMessageMapper.toDTO(message);
     }
+    public List<ChatMessageDTO> getMessagesByRoom(Long roomId) {
+        List<ChatMessage>messages=chatMessageRepository.findByRoom(roomId);
+        return messages.stream().map(chatMessageMapper::toDTO).collect(Collectors.toList());
+    }
+
 }

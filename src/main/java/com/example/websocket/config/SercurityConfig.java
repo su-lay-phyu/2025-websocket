@@ -48,7 +48,7 @@ public class SercurityConfig {
                 .cors(withDefaults()) // instead of .cors(AbstractHttpConfigurer::disable)
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth->auth
-                        .requestMatchers("/api/users/**","/api/auth/**","/index.html","/ws/**")
+                        .requestMatchers("/api/users/**","/api/auth/**","/messenger.html","/ws/**")
                         .permitAll()
                         .anyRequest().authenticated()
                 )
@@ -72,6 +72,8 @@ public class SercurityConfig {
         source.registerCorsConfiguration("/**", config);
         return source;
     }
+
+
 
 
 }
