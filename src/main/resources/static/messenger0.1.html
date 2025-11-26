@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <title>Messenger-style WebSocket Chat — Fixed UI</title>
+
+    <!-- Bootstrap -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"/>
+
+    <!-- SockJS & STOMP -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+
+    <style>
+        :root {
+            --bg: #0b1220;
+            --panel: #071018;
+            --muted: #9aa4b2;
+            --accent: #0d6efd;
+            --card: linear-gradient(180deg,#07131b,#07131b);
+            --bubble-me: #0d6efd;
+            --bubble-other: #0c1b23;
+            color-scheme: dark;
+        }
+        html,body { height:100%; margin:0; font-family: Inter, ui-sans-serif, system-ui; background:var(--bg); color:#e6eef8;}
+        .app { display:flex; height:100vh; gap:18px; padding:18px; box-sizing:border-box; }
+
+        /* Sidebar */
+        .sidebar { width:320px; background:#07131b; border-radius:12px; padding:14px; box-shadow:0 6px 18px rgba(0,0,0,0.4); border:1px solid #0b2430; display:flex; flex-direction:column; }
+        .brand { font-weight:700; font-size:18px; margin-bottom:10px; display:flex; align-items:center; gap:10px; }
+        .search { margin:10px 0; }
+        .users { flex:1; overflow:auto; }
+        .user-item { display:flex; align-items:center; gap:12px; padding:10px; border-radius:8px; cursor:pointer; }
+        .user-item:hover { background:#082632; }
+        .user-item.active { background:#0d2b3b; }
+        .avatar { width:44px;height:44px;border-radius:50%;background:#112a34;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;}
+        .user-meta .name { font-weight:600; }
+        .user-meta .subtitle { font-size:12px; color:var(--muted); }
+        .auth-card { background:transparent; padding:10px 0; }
+        .muted { color:var(--muted); font-size:13px; }
+        .btn-ghost { background:none; border:1px solid #122; color:#9fb7d6; padding:6px 8px; border-radius:6px; }
+
+        /* Chat panel */
+        .chat-panel { flex:1; display:flex; flex-direction:column; border-radius:12px; padding:10px; background:var(--panel); box-shadow:0 6px 18px rgba(0,0,0,0.35); border:1px solid #0b2230; }
+        .chat-header { height:76px; display:flex; align-items:center; gap:12px; padding:10px 12px; border-bottom:1px solid #0b2230; }
+        .chat-header .name { font-weight:700; font-size:16px; }
+        .chat-body { flex:1; padding:18px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
+        .empty { display:flex; align-items:center; justify-content:center; color:var(--muted); height:100%; }
+
+        /* message bubbles */
+        .bubble { max-width:72%; padding:10px 14px; border-radius:12px; line-height:1.3; font-size:15px; }
+        .me { margin-left:auto; background:var(--bubble-me); color:#fff; text-align:right; border-bottom-right-radius:4px; }
+        .other { margin-right:auto; background:var(--bubble-other); color:#fff; text-align:left; border-bottom-left-radius:4px; }
+        .meta { font-size:11px; color:#b7c6d6; margin-top:6px; }
+
+        /* input area */
+        .chat-input { display:flex; gap:10px; padding:12px; border-top:1px solid #0b2230; align-items:center; }
+        .chat-input input[type="text"] { flex:1; padding:12px; border-radius:10px; border:1px solid #233; background:#071419; color:#fff; }
+        .chat-input button { padding:10px 16px; border-radius:10px; background:var(--accent); border:none; color:white; }
+
+        /* small screens */
+        @media (max-width:900px) {
+            .app { flex-direction:column; padding:10px; }
+            .sidebar { width:100%; height:240px; }
+            .chat-panel { height:calc(100vh - 300px); }
+        }
+    </style>
+</head>
+<body>
+
+<div class="app">
+
+    <!-- SIDEBAR -->
+    <div class="sidebar" id="sidebar">
+        <div class="brand">
+            <div style="width:36px;height:36px;border-radius:8px;background:linear-gradient(135deg,#0d6efd,#5b8cff);display:flex;align-items:center;justify-content:center;font-weight:700;">M</div>
+            <div>Messenger Clone</div>
+        </div>
+
+        <div id="auth-area" class="auth-card">
+            <div id="signup-box" style="display:none;">
+                <div class="mb-2"><strong>Create account</strong></div>
+                <input id="signup-username" class="form-control mb-2" placeholder="New username" />
+                <input id="signup-password" class="form-control mb-2" placeholder="Password" type="password" />
+                <div class="d-grid mb-2">
+                    <button id="signup-btn" class="btn btn-primary">Sign up</button>
+                </div>
+                <div class="muted">Already signed up? <button id="go-login" class="btn btn-link p-0">Go to Login</button></div>
+            </div>
+
+            <div id="login-box" style="display:none;">
+                <div class="mb-2"><strong>Login</strong></div>
+                <input id="login-username" class="form-control mb-2" placeholder="Username" />
+                <input id="login-password" class="form-control mb-2" placeholder="Password" type="password" />
+                <div class="d-grid mb-2">
+                    <button id="login-btn" class="btn btn-success">Login</button>
+                </div>
+                <div class="muted">New user? <button id="go-signup" class="btn btn-link p-0">Sign up</button></div>
+            </div>
+        </div>
+
+        <div id="users-card" style="display:none;" class="card p-2">
+            <div class="search">
+                <input id="search-input" class="form-control" placeholder="Search users..." />
+            </div>
+            <div class="users mt-2" id="users-list"></div>
+            <div style="margin-top:10px; display:flex;justify-content:space-between;align-items:center;">
+                <small class="muted" id="logged-as">Logged in as —</small>
+                <div>
+                    <button id="refresh-users" class="btn btn-sm btn-ghost">Refresh</button>
+                    <button id="logout-btn" class="btn btn-sm btn-ghost">Sign out</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- CHAT PANEL -->
+    <div class="chat-panel" id="chat-panel">
+        <div class="chat-header" id="chat-header">
+            <div id="header-left" style="display:flex;align-items:center;gap:12px;">
+                <div class="avatar" id="header-avatar">U</div>
+                <div>
+                    <div class="name" id="header-name">Select a user</div>
+                    <div class="muted" id="header-status">—</div>
+                </div>
+            </div>
+            <div style="margin-left:auto; color:var(--muted); font-size:13px;" id="conn-status">Not connected</div>
+        </div>
+        <div class="chat-body" id="chat-body">
+            <div class="empty" id="empty-note">Select a user from the left to start a private chat.</div>
+        </div>
+        <div class="chat-input" id="chat-input" style="display:none;">
+            <input id="message-input" type="text" placeholder="Type a message..." />
+            <button id="send-btn">Send</button>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    const API_BASE = 'http://192.168.0.111:8080';
+    const WS_ENDPOINT = API_BASE + '/ws';
+    const SEND_DEST = '/app/chat.private';
+    const USER_QUEUE = '/user/queue/messages';
+
+    // DOM elements
+    const signupBox = document.getElementById('signup-box');
+    const loginBox = document.getElementById('login-box');
+    const goSignupBtn = document.getElementById('go-signup');
+    const goLoginBtn = document.getElementById('go-login');
+    const signupBtn = document.getElementById('signup-btn');
+    const loginBtn = document.getElementById('login-btn');
+
+    const usersCard = document.getElementById('users-card');
+    const usersList = document.getElementById('users-list');
+    const searchInput = document.getElementById('search-input');
+    const refreshUsersBtn = document.getElementById('refresh-users');
+    const logoutBtn = document.getElementById('logout-btn');
+    const loggedAs = document.getElementById('logged-as');
+
+    const headerName = document.getElementById('header-name');
+    const headerAvatar = document.getElementById('header-avatar');
+    const headerStatus = document.getElementById('header-status');
+    const connStatus = document.getElementById('conn-status');
+
+    const chatBody = document.getElementById('chat-body');
+    const emptyNote = document.getElementById('empty-note');
+    const chatInput = document.getElementById('chat-input');
+    const messageInput = document.getElementById('message-input');
+    const sendBtn = document.getElementById('send-btn');
+
+    // auth state
+    let token = localStorage.getItem('token') || '';
+    let currentUser = localStorage.getItem('username') || '';
+    let isAuthenticated = !!token;
+
+    // stomp client
+    let stompClient = null;
+    let stompConnected = false;
+
+    // app state
+    let users = [];
+    let filteredUsers = [];
+    let messagesMap = {};
+    let selectedUser = null;
+
+    // ---------- UI helpers ----------
+    function showLogin() { signupBox.style.display='block'; loginBox.style.display='none'; }
+    function showSignup() { signupBox.style.display='none'; loginBox.style.display='block'; }
+    function showAuthArea() { document.getElementById('auth-area').style.display='block'; usersCard.style.display='none'; }
+    function showUsersArea() { document.getElementById('auth-area').style.display='none'; usersCard.style.display='block'; }
+    function setConnStatus(text, ok=false) { connStatus.textContent=text; connStatus.style.color=ok?'#8fe77a':'var(--muted)'; }
+
+    function setHeaderForUser(u) {
+        if(!u){ headerName.textContent='Select a user'; headerAvatar.textContent='U'; headerStatus.textContent='—'; chatInput.style.display='none'; return; }
+        headerName.textContent = u.username;
+        headerAvatar.textContent = u.username.charAt(0).toUpperCase();
+        headerStatus.textContent = u.status || 'offline';
+        chatInput.style.display='flex';
+    }
+
+    // ---------- render users ----------
+    function renderUsers() {
+        usersList.innerHTML = '';
+        filteredUsers.forEach(u=>{
+            const el = document.createElement('div');
+            el.className = 'user-item';
+            if(selectedUser && selectedUser.username===u.username) el.classList.add('active');
+
+            const avatar = document.createElement('div');
+            avatar.className='avatar';
+            avatar.textContent = u.username.charAt(0).toUpperCase();
+
+            const meta = document.createElement('div');
+            meta.className='user-meta';
+            meta.innerHTML=`<div class="name">${u.username}</div><div class="subtitle">${u.status || ''}</div>`;
+
+            el.appendChild(avatar);
+            el.appendChild(meta);
+            el.addEventListener('click',()=>selectUser(u));
+            usersList.appendChild(el);
+        });
+    }
+
+    // ---------- render messages ----------
+    function appendMessageToUI(obj, mine=false){
+        emptyNote.style.display='none';
+        const wrapper = document.createElement('div');
+        wrapper.className='bubble '+(mine?'me':'other');
+
+        const text = document.createElement('div');
+        text.textContent = (obj.message ?? '').toString(); // ✅ fix here
+        text.style.whiteSpace='pre-wrap';
+        wrapper.appendChild(text);
+
+        const meta = document.createElement('div');
+        meta.className='meta';
+        const dt = new Date(obj.time || Date.now());
+        meta.textContent = (obj.from||'') + ' • ' + dt.toLocaleTimeString();
+        wrapper.appendChild(meta);
+
+        chatBody.appendChild(wrapper);
+        chatBody.scrollTop = chatBody.scrollHeight;
+    }
+
+
+    // ---------- auth ----------
+    function onSignupClick(){
+        const u=document.getElementById('signup-username').value.trim();
+        const p=document.getElementById('signup-password').value.trim();
+        if(!u||!p)return alert('Fill username & password');
+        signupBtn.disabled=true;
+        fetch(API_BASE+'/api/auth/signup',{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({username:u,password:p})
+        }).then(r=>{signupBtn.disabled=false; if(r.ok){ alert('Signup success'); document.getElementById('login-username').value=u; showLogin(); } else r.text().then(t=>alert('Signup failed: '+t)); })
+            .catch(e=>{signupBtn.disabled=false;alert('Network error');});
+    }
+
+    function onLoginClick(){
+        const u=document.getElementById('login-username').value.trim();
+        const p=document.getElementById('login-password').value.trim();
+        if(!u||!p)return alert('Fill username & password');
+        loginBtn.disabled=true;
+        fetch(API_BASE+'/api/auth/login',{
+            method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({username:u,password:p})
+        }).then(r=>r.json())
+            .then(data=>{
+                loginBtn.disabled=false;
+                if(data && data.token){
+                    token=data.token; currentUser=u; localStorage.setItem('token',token); localStorage.setItem('username',currentUser); isAuthenticated=true;
+                    afterAuth();
+                }else alert('Login failed');
+            }).catch(e=>{loginBtn.disabled=false;alert('Network error');});
+    }
+
+    function afterAuth(){
+        showUsersArea();
+        loggedAs.textContent='Logged in as '+currentUser;
+        fetchUsers();
+        connectWebSocket();
+    }
+
+    // ---------- fetch users ----------
+    function fetchUsers(){
+        if(!token)return;
+        fetch(API_BASE+'/api/users',{headers:{'Authorization':'Bearer '+token}})
+            .then(async r=>{
+                if(r.ok){
+                    users = await r.json();
+                    users = users.filter(u=>u.username!==currentUser);
+                    filteredUsers=[...users];
+                    renderUsers();
+                } else { users=[]; filteredUsers=[]; renderUsers(); }
+            }).catch(e=>{ users=[]; filteredUsers=[]; renderUsers(); });
+    }
+
+    // ---------- websocket ----------
+    function connectWebSocket(){
+        if(!token)return;
+        setConnStatus('Connecting...');
+        try{ if(stompClient && stompClient.connected) stompClient.disconnect(); }catch(e){}
+        const socket = new SockJS(WS_ENDPOINT);
+        stompClient = Stomp.over(socket);
+        stompClient.debug=null;
+
+        stompClient.connect({Authorization:'Bearer '+token}, frame=>{
+            stompConnected=true; setConnStatus('Connected',true);
+            console.log('STOMP connected',frame);
+
+            // personal messages
+            stompClient.subscribe(USER_QUEUE, msg=>{
+                try{
+                    const body=JSON.parse(msg.body); // {sender,recipient,content,timestamp}
+                    console.log('Incoming message',body);
+                    const payload={from:body.sender,to:body.recipient,message:body.content,time:body.timestamp||Date.now()};
+                    if(!messagesMap[body.sender]) messagesMap[body.sender]=[];
+                    messagesMap[body.sender].push(payload);
+
+                    if(selectedUser && selectedUser.username===body.sender) appendMessageToUI(payload,false);
+                    else highlightUser(body.sender);
+                }catch(e){ console.error('Failed to parse message',e,msg.body); }
+            });
+
+            // status updates
+            stompClient.subscribe('/topic/status', msg=>{
+                try{
+                    const body=JSON.parse(msg.body); // {username,status}
+                    const u = users.find(x=>x.username===body.username);
+                    if(u){ u.status=body.status; renderUsers(); }
+                    if(selectedUser && selectedUser.username===body.username) headerStatus.textContent=body.status;
+                }catch(e){ console.error('Bad status message',e); }
+            });
+        }, err=>{
+            console.error('STOMP error',err); setConnStatus('Disconnected'); stompConnected=false;
+        });
+    }
+
+    function highlightUser(username){
+        const children=usersList.querySelectorAll('.user-item');
+        children.forEach(node=>{
+            if(node.querySelector('.name') && node.querySelector('.name').textContent===username){
+                node.style.borderLeft='3px solid var(--accent)';
+                setTimeout(()=>node.style.borderLeft='',2200);
+            }
+        });
+    }
+
+    // ---------- select user ----------
+    function selectUser(u){
+        if(!u) return;
+        selectedUser = u;
+
+        // Highlight active user
+        Array.from(usersList.children).forEach(child => child.classList.remove('active'));
+        Array.from(usersList.children).forEach(node => {
+            const name = node.querySelector('.name')?.textContent;
+            if(name === u.username) node.classList.add('active');
+        });
+
+        // Set header & show input
+        setHeaderForUser(u);
+
+        // Initialize messages array
+        if(!messagesMap[u.username]) messagesMap[u.username] = [];
+
+        // Fetch messages from backend by room
+        const roomId = u.roomId; // this must exist
+        fetch(`${API_BASE}/api/chat/${roomId}`, {
+            headers: {'Authorization':'Bearer '+token}
+        })
+                .then(res => res.json())
+            .then(data => {
+                messagesMap[u.username] = data.map(msg => ({
+                    from: msg.sender.username,
+                    to: msg.recipient.username,
+                    message: msg.content,
+                    time: new Date(msg.timestamp || msg.createdAt || Date.now()).getTime()
+                }));
+                renderMessagesFor(u.username);
+            })
+            .catch(err => {
+                console.error('Failed to fetch messages', err);
+                renderMessagesFor(u.username);
+            });
+    }
+
+
+
+    // ---------- render messages ----------
+    function renderMessagesFor(username){
+        chatBody.innerHTML = '';
+        const arr = messagesMap[username] || [];
+
+        if(arr.length === 0){
+            emptyNote.style.display = 'flex';
+        } else {
+            emptyNote.style.display = 'none';
+            arr.forEach(msg => {
+                const mine = msg.from === currentUser;
+                appendMessageToUI(msg, mine);
+            });
+        }
+
+        // Scroll to bottom
+        chatBody.scrollTop = chatBody.scrollHeight;
+    }
+    //fetch rooms
+    function fetchRooms() {
+        fetch(`${API_BASE}/api/rooms`, {
+            headers: {'Authorization':'Bearer '+token}
+        })
+            .then(res => res.json())
+            .then(rooms => {
+                loadUsersFromRooms(rooms);   // <-- convert rooms to "user list"
+            })
+            .catch(err => console.error(err));
+    }
+
+
+    function renderRooms(rooms) {
+        const roomList = document.getElementById('rooms-list');
+        roomList.innerHTML = '';
+        rooms.forEach(room => {
+            const el = document.createElement('div');
+            el.className = 'room-item';
+            el.textContent = room.name || room.id; // show room name or ID
+            el.addEventListener('click', () => selectRoom(room));
+            roomList.appendChild(el);
+        });
+    }
+    function selectRoom(room) {
+        selectedRoom = room;
+        chatBody.innerHTML = ''; // clear previous chat
+        messageInput.disabled = false;
+
+        // Fetch messages
+        fetch(`${API_BASE}/api/chat/${room.id}`, {
+            headers: {'Authorization':'Bearer ' + token}
+        })
+            .then(res => res.json())
+            .then(data => {
+                messagesMap[room.id] = data.map(msg => ({
+                    from: msg.sender.username,
+                    to: msg.recipient.username,
+                    message: msg.content,
+                    time: new Date(msg.timestamp || msg.createdAt || Date.now()).getTime()
+                }));
+                renderMessagesForRoom(room.id);
+            })
+            .catch(err => {
+                console.error('Failed to fetch messages', err);
+            });
+    }
+
+    function renderMessagesForRoom(roomId) {
+        chatBody.innerHTML = '';
+        const arr = messagesMap[roomId] || [];
+        if(arr.length === 0) {
+            emptyNote.style.display = 'flex';
+        } else {
+            emptyNote.style.display = 'none';
+            arr.forEach(msg => {
+                const mine = msg.from === currentUser;
+                appendMessageToUI(msg, mine);
+            });
+        }
+        chatBody.scrollTop = chatBody.scrollHeight;
+    }
+    // ---------- send message ----------
+    function sendMessage() {
+        if (!selectedUser) return alert('Select a user first');
+
+        const text = messageInput.value.trim();
+        if (!text) return;
+
+        const payload = {
+            recipient: selectedUser.username,
+            content: text
+        };
+
+        stompClient.send(SEND_DEST, {}, JSON.stringify(payload));
+
+        if (!messagesMap[selectedUser.username])
+            messagesMap[selectedUser.username] = [];
+
+        messagesMap[selectedUser.username].push({
+            from: currentUser,
+            message: text,
+            time: Date.now()
+        });
+
+        appendMessageToUI({from: currentUser, message: text, time: Date.now()}, true);
+        messageInput.value = '';
+    }
+    //load users from rooms
+    function loadUsersFromRooms(rooms) {
+        users = rooms.map(room => {
+            const other = room.participant1.username === currentUser
+                ? room.participant2
+                : room.participant1;
+
+            return {
+                username: other.username,
+                roomId: room.id,
+                status: "offline"
+            };
+        });
+
+        filteredUsers = [...users];
+        renderUsers();
+    }
+
+
+    // ---------- logout ----------
+    function logout(){
+        try{ if(stompClient && stompClient.connected) stompClient.disconnect(); }catch(e){}
+        localStorage.removeItem('token'); localStorage.removeItem('username');
+        token=''; currentUser=''; isAuthenticated=false;
+        users=[]; filteredUsers=[]; messagesMap={}; selectedUser=null;
+        showAuthArea(); showLogin(); setHeaderForUser(null); renderUsers(); setConnStatus('Not connected',false);
+    }
+
+    // ---------- search ----------
+    searchInput.addEventListener('input',()=>{
+        const q=searchInput.value.trim().toLowerCase();
+        filteredUsers = !q ? [...users] : users.filter(u=>u.username.toLowerCase().includes(q));
+        renderUsers();
+    });
+
+    // ---------- UI events ----------
+    goSignupBtn.addEventListener('click',showSignup);
+    goLoginBtn.addEventListener('click',showLogin);
+    signupBtn.addEventListener('click',onSignupClick);
+    loginBtn.addEventListener('click',onLoginClick);
+    refreshUsersBtn.addEventListener('click',fetchUsers);
+    logoutBtn.addEventListener('click',logout);
+    sendBtn.addEventListener('click',sendMessage);
+    messageInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault(); sendMessage();}});
+
+    // ---------- init ----------
+    function init(){
+        if(isAuthenticated){
+            showUsersArea(); loggedAs.textContent='Logged in as '+currentUser;
+            fetchUsers(); connectWebSocket();
+        } else showLogin();
+        setConnStatus(isAuthenticated?'Connecting...':'Not connected',false);
+        setTimeout(()=>{ const el=document.getElementById('login-username'); if(el) el.focus(); },150);
+    }
+
+    init();
+</script>
+
+
+</body>
+</html>

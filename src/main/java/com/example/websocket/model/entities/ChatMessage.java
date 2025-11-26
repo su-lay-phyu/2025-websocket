@@ -32,7 +32,6 @@ public class ChatMessage {
     private ChatRoom room;
     private String content;
     private Timestamp timestamp;
-
     private Instant deliverAt;
     private Instant readAt;
 }

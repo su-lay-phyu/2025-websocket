@@ -49,6 +49,4 @@ public class AuthController {
         String token=jwtTokenUtil.generateToken(userDetails);
         return ResponseEntity.ok(AuthResponse.builder().token(token).username(userDetails.getUsername()).build());
     }
-
-
 }

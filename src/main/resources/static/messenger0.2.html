@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <title>Room-based Messenger (Flow B)</title>
+
+    <!-- Bootstrap (optional) -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"/>
+
+    <!-- STOMP & SockJS -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.6.1/sockjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+
+    <style>
+        :root{
+            --bg:#0b1220; --panel:#071018; --muted:#9aa4b2; --accent:#0d6efd;
+            --bubble-me:#0d6efd; --bubble-other:#0c1b23; color-scheme:dark;
+        }
+        html,body{height:100%;margin:0;font-family:Inter,system-ui;background:var(--bg);color:#e6eef8}
+        .app{display:flex;height:100vh;gap:18px;padding:18px;box-sizing:border-box}
+        .sidebar{width:320px;background:#07131b;border-radius:12px;padding:14px;border:1px solid #0b2430;display:flex;flex-direction:column}
+        .brand{font-weight:700;font-size:18px;margin-bottom:10px;display:flex;align-items:center;gap:10px}
+        .rooms{flex:1;overflow:auto;margin-top:8px}
+        .room-item{padding:10px;border-radius:8px;cursor:pointer;display:flex;align-items:center;gap:12px}
+        .room-item:hover{background:#082632}
+        .room-item.active{background:#0d2b3b}
+        .avatar{width:44px;height:44px;border-radius:50%;background:#112a34;display:flex;align-items:center;justify-content:center;font-weight:700}
+        .muted{color:var(--muted);font-size:13px}
+        .chat-panel{flex:1;display:flex;flex-direction:column;border-radius:12px;padding:10px;background:var(--panel);border:1px solid #0b2230}
+        .chat-header{height:76px;display:flex;align-items:center;gap:12px;padding:10px 12px;border-bottom:1px solid #0b2230}
+        .chat-body{flex:1;padding:18px;overflow:auto;display:flex;flex-direction:column;gap:10px}
+        .empty{display:flex;align-items:center;justify-content:center;color:var(--muted);height:100%}
+        .bubble{max-width:72%;padding:10px 14px;border-radius:12px;line-height:1.3;font-size:15px}
+        .me{margin-left:auto;background:var(--bubble-me);color:#fff;text-align:right}
+        .other{margin-right:auto;background:var(--bubble-other);color:#fff;text-align:left}
+        .meta{font-size:11px;color:#b7c6d6;margin-top:6px}
+        .chat-input{display:flex;gap:10px;padding:12px;border-top:1px solid #0b2230;align-items:center}
+        .chat-input input{flex:1;padding:12px;border-radius:10px;border:1px solid #233;background:#071419;color:#fff}
+        .chat-input button{padding:10px 16px;border-radius:10px;background:var(--accent);border:none;color:white}
+        .auth-box{background:transparent;padding:8px 0}
+        .controls{display:flex;gap:8px}
+        @media(max-width:900px){.app{flex-direction:column;padding:10px}.sidebar{width:100%;height:240px}.chat-panel{height:calc(100vh - 300px)}}
+    </style>
+</head>
+<body>
+<div class="app">
+    <div class="sidebar">
+        <div class="brand">
+            <div style="width:36px;height:36px;border-radius:8px;background:linear-gradient(135deg,#0d6efd,#5b8cff);display:flex;align-items:center;justify-content:center;font-weight:700">M</div>
+            <div>Messenger (Rooms)</div>
+        </div>
+
+        <!-- Auth area -->
+        <div id="auth-area" class="auth-box">
+            <div id="login-view">
+                <div class="mb-2"><strong>Login</strong></div>
+                <input id="login-username" class="form-control mb-2" placeholder="Username">
+                <input id="login-password" class="form-control mb-2" placeholder="Password" type="password">
+                <div class="d-grid mb-2"><button id="login-btn" class="btn btn-success">Login</button></div>
+                <div class="muted">Don't have account? <button id="show-signup" class="btn btn-link p-0">Sign up</button></div>
+            </div>
+
+            <div id="signup-view" style="display:none">
+                <div class="mb-2"><strong>Sign up</strong></div>
+                <input id="signup-username" class="form-control mb-2" placeholder="Username">
+                <input id="signup-password" class="form-control mb-2" placeholder="Password" type="password">
+                <div class="d-grid mb-2"><button id="signup-btn" class="btn btn-primary">Sign up</button></div>
+                <div class="muted">Already have account? <button id="show-login" class="btn btn-link p-0">Login</button></div>
+            </div>
+        </div>
+
+        <!-- Rooms list -->
+        <div id="rooms-card" style="display:none" class="card p-2">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+                <input id="search-input" class="form-control" placeholder="Filter rooms...">
+            </div>
+            <div class="rooms" id="rooms-list"></div>
+
+            <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center">
+                <small class="muted" id="logged-as">Logged in as —</small>
+                <div class="controls">
+                    <button id="refresh-rooms" class="btn btn-sm btn-outline-secondary">Refresh</button>
+                    <button id="logout-btn" class="btn btn-sm btn-outline-secondary">Sign out</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="chat-panel">
+        <div class="chat-header">
+            <div id="header-left" style="display:flex;align-items:center;gap:12px">
+                <div class="avatar" id="header-avatar">R</div>
+                <div>
+                    <div class="name" id="header-name">Select a room</div>
+                    <div class="muted" id="header-sub">—</div>
+                </div>
+            </div>
+            <div style="margin-left:auto;color:var(--muted);font-size:13px" id="conn-status">Not connected</div>
+        </div>
+
+        <div class="chat-body" id="chat-body">
+            <div class="empty" id="empty-note">Select a room on the left to load conversation.</div>
+        </div>
+
+        <div class="chat-input" id="chat-input" style="display:none">
+            <input id="message-input" placeholder="Type a message...">
+            <button id="send-btn">Send</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    /* ====== CONFIG ====== */
+    const API_BASE = 'http://192.168.0.111:8080'; // change to your backend base if needed
+    const WS_ENDPOINT = API_BASE + '/ws';
+    const SEND_DEST = '/app/chat/private';
+    const USER_QUEUE = '/user/queue/messages';
+
+    /* ====== STATE ====== */
+    let token = localStorage.getItem('token') || '';
+    let currentUser = localStorage.getItem('username') || '';
+    let isAuthenticated = !!token;
+
+    let stompClient = null;
+    let stompConnected = false;
+
+    let rooms = [];             // array of room objects returned by /api/rooms
+    let messagesMap = {};       // { roomId: [{from, to, message, time}] }
+    let selectedRoom = null;    // { id, participant1, participant2, ... }
+
+    /* ====== DOM ====== */
+    const loginView = document.getElementById('login-view');
+    const signupView = document.getElementById('signup-view');
+    const authArea = document.getElementById('auth-area');
+    const roomsCard = document.getElementById('rooms-card');
+
+    const roomsList = document.getElementById('rooms-list');
+    const loggedAs = document.getElementById('logged-as');
+    const connStatus = document.getElementById('conn-status');
+
+    const headerAvatar = document.getElementById('header-avatar');
+    const headerName = document.getElementById('header-name');
+    const headerSub = document.getElementById('header-sub');
+
+    const chatBody = document.getElementById('chat-body');
+    const emptyNote = document.getElementById('empty-note');
+    const chatInput = document.getElementById('chat-input');
+    const messageInput = document.getElementById('message-input');
+    const sendBtn = document.getElementById('send-btn');
+
+    const loginBtn = document.getElementById('login-btn');
+    const signupBtn = document.getElementById('signup-btn');
+    const showSignupBtn = document.getElementById('show-signup');
+    const showLoginBtn = document.getElementById('show-login');
+    const refreshRoomsBtn = document.getElementById('refresh-rooms');
+    const logoutBtn = document.getElementById('logout-btn');
+    const searchInput = document.getElementById('search-input');
+
+    /* ====== HELPERS ====== */
+    function setConnStatus(text, ok=false){
+        connStatus.textContent = text;
+        connStatus.style.color = ok ? '#8fe77a' : 'var(--muted)';
+    }
+    function showAuthUI(){ authArea.style.display='block'; roomsCard.style.display='none'; }
+    function showAppUI(){ authArea.style.display='none'; roomsCard.style.display='block'; }
+
+    /* ====== AUTH ====== */
+    showSignupBtn?.addEventListener('click', ()=>{ loginView.style.display='none'; signupView.style.display='block'; });
+    showLoginBtn?.addEventListener('click', ()=>{ signupView.style.display='none'; loginView.style.display='block'; });
+
+    signupBtn?.addEventListener('click', async ()=>{
+        const u = document.getElementById('signup-username').value.trim();
+        const p = document.getElementById('signup-password').value.trim();
+        if(!u||!p) return alert('Fill username & password');
+        signupBtn.disabled = true;
+        try{
+            const r = await fetch(API_BASE + '/api/auth/signup', {
+                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({username:u,password:p})
+            });
+            signupBtn.disabled = false;
+            if(r.ok){ alert('Signup success. Please login.'); signupView.style.display='none'; loginView.style.display='block'; document.getElementById('login-username').value = u; }
+            else { const txt = await r.text(); alert('Signup failed: ' + txt); }
+        }catch(e){ signupBtn.disabled=false; alert('Network error'); }
+    });
+
+    loginBtn?.addEventListener('click', async ()=>{
+        const u = document.getElementById('login-username').value.trim();
+        const p = document.getElementById('login-password').value.trim();
+        if(!u||!p) return alert('Fill username & password');
+        loginBtn.disabled = true;
+        try{
+            const r = await fetch(API_BASE + '/api/auth/login', {
+                method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({username:u,password:p})
+            });
+            const data = await r.json().catch(()=>null);
+            loginBtn.disabled = false;
+            if(data && data.token){
+                token = data.token;
+                currentUser = u;
+                localStorage.setItem('token', token);
+                localStorage.setItem('username', currentUser);
+                isAuthenticated = true;
+                afterAuth();
+            } else {
+                alert('Login failed');
+            }
+        }catch(e){ loginBtn.disabled=false; alert('Network error'); }
+    });
+
+    logoutBtn?.addEventListener('click', ()=>{
+        try{ if(stompClient) stompClient.disconnect(); }catch(e){}
+        localStorage.removeItem('token'); localStorage.removeItem('username');
+        token=''; currentUser=''; isAuthenticated=false; rooms=[]; messagesMap={}; selectedRoom=null;
+        showAuthUI(); loginView.style.display='block'; signupView.style.display='none';
+        setConnStatus('Not connected', false);
+        headerName.textContent = 'Select a room';
+        chatBody.innerHTML = '<div class="empty">Select a room on the left to load conversation.</div>';
+    });
+
+    /* ====== START AFTER AUTH ====== */
+    function afterAuth(){
+        showAppUI();
+        loggedAs.textContent = 'Logged in as ' + currentUser;
+        setConnStatus('Connecting...');
+        loadRooms();      // loads rooms into left panel
+        connectWebSocket();
+    }
+
+    /* ====== ROOMS ====== */
+    async function loadRooms(){
+        if(!token) return;
+        try{
+            const res = await fetch(API_BASE + '/api/rooms', { headers: { 'Authorization': 'Bearer ' + token } });
+            if(!res.ok) { rooms = []; renderRooms(); return; }
+            rooms = await res.json();
+            // normalize rooms: get other participant for display
+            rooms = rooms.map(r => {
+                // your ChatRoom likely has participant1 and participant2 (User)
+                const p1 = r.participant1 || r.user1 || r.userA || null;
+                const p2 = r.participant2 || r.user2 || r.userB || null;
+                let other = null;
+                if(p1 && p2){
+                    other = (p1.username === currentUser) ? p2 : p1;
+                } else {
+                    // fallback: maybe backend returns "name" or "display"
+                    other = r.other || { username: r.name || ('room-' + r.id) };
+                }
+                return Object.assign({}, r, { other });
+            });
+            renderRooms();
+        }catch(e){
+            console.error('loadRooms err', e);
+            rooms = [];
+            renderRooms();
+        }
+    }
+
+    function renderRooms(){
+        roomsList.innerHTML = '';
+        if(!rooms || rooms.length === 0){
+            roomsList.innerHTML = '<div class="muted">No rooms yet</div>';
+            return;
+        }
+        rooms.forEach(room => {
+            const el = document.createElement('div');
+            el.className = 'room-item';
+            if(selectedRoom && selectedRoom.id === room.id) el.classList.add('active');
+
+            const avatar = document.createElement('div');
+            avatar.className = 'avatar';
+            avatar.textContent = (room.other && room.other.username) ? room.other.username.charAt(0).toUpperCase() : 'R';
+
+            const meta = document.createElement('div');
+            meta.innerHTML = `<div style="font-weight:600">${room.other?.username || ('Room ' + room.id)}</div>
+                      <div class="muted" style="font-size:12px">${room.lastMessagePreview || ''}</div>`;
+
+            el.appendChild(avatar);
+            el.appendChild(meta);
+            el.addEventListener('click', ()=> selectRoom(room));
+            roomsList.appendChild(el);
+        });
+    }
+
+    /* ====== SELECT ROOM & LOAD HISTORY ====== */
+    async function selectRoom(room){
+        selectedRoom = room;
+        // highlight active
+        Array.from(roomsList.children).forEach(node => node.classList.remove('active'));
+        const nodes = Array.from(roomsList.children);
+        const idx = rooms.indexOf(room);
+        if(nodes[idx]) nodes[idx].classList.add('active');
+
+        headerAvatar.textContent = (room.other && room.other.username) ? room.other.username.charAt(0).toUpperCase() : 'R';
+        headerName.textContent = room.other?.username || ('Room ' + room.id);
+        headerSub.textContent = 'Room ID: ' + room.id;
+
+        chatInput.style.display = 'flex';
+        messageInput.focus();
+
+        // fetch messages for room
+        try{
+            // fetch messages for room
+            const res = await fetch(`${API_BASE}/api/rooms/${room.id}/messages`, {
+                headers: { 'Authorization': 'Bearer ' + token }
+            });
+
+            if(!res.ok){ messagesMap[room.id] = []; renderMessagesForRoom(room.id); return; }
+            const arr = await res.json();
+            // normalize possible DTO shapes
+            messagesMap[room.id] = arr.map(m => ({
+                from: (m.sender && m.sender.username) ? m.sender.username : (m.senderUsername || m.sender || (m.from || '')),
+                to:   (m.recipient && m.recipient.username) ? m.recipient.username : (m.recipientUsername || m.recipient || (m.to || '')),
+                message: m.content || m.message || '',
+                time: new Date(m.timestamp || m.createdAt || m.time || Date.now()).getTime(),
+                roomId: room.id
+            }));
+            renderMessagesForRoom(room.id);
+        }catch(e){
+            console.error('fetch messages err', e);
+            messagesMap[room.id] = messagesMap[room.id] || [];
+            renderMessagesForRoom(room.id);
+        }
+    }
+    async function startChatWith(username){
+        if(!token) return;
+        try{
+            const res = await fetch(`${API_BASE}/api/rooms?user=${username}`, {
+                method:'POST',
+                headers:{ 'Authorization':'Bearer ' + token }
+            });
+            if(!res.ok) return alert('Could not start chat');
+            const room = await res.json();
+            rooms.push(room);       // add to rooms list
+            selectRoom(room);       // open it
+            renderRooms();          // refresh sidebar
+        }catch(e){ console.error(e); alert('Network error'); }
+    }
+
+
+    function renderMessagesForRoom(roomId){
+        chatBody.innerHTML = '';
+        const arr = messagesMap[roomId] || [];
+        if(arr.length === 0){
+            emptyNote.style.display = 'flex';
+            return;
+        }
+        emptyNote.style.display = 'none';
+        arr.forEach(msg => {
+            appendMessageToUI(msg, msg.from === currentUser);
+        });
+        chatBody.scrollTop = chatBody.scrollHeight;
+    }
+
+    /* ====== UI Append Single Message ====== */
+    function appendMessageToUI(obj, mine=false){
+        emptyNote.style.display = 'none';
+        const wrapper = document.createElement('div');
+        wrapper.className = 'bubble ' + (mine ? 'me' : 'other');
+
+        const text = document.createElement('div');
+        text.textContent = (obj.message || '').toString();
+        text.style.whiteSpace = 'pre-wrap';
+        wrapper.appendChild(text);
+
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        const dt = new Date(obj.time || Date.now());
+        meta.textContent = (obj.from || '') + ' • ' + dt.toLocaleTimeString();
+        wrapper.appendChild(meta);
+
+        chatBody.appendChild(wrapper);
+        chatBody.scrollTop = chatBody.scrollHeight;
+    }
+
+    /* ====== WEBSOCKET ====== */
+    function connectWebSocket(){
+        if(!token) return;
+        setConnStatus('Connecting...');
+        try{ if(stompClient && stompClient.connected) stompClient.disconnect(); } catch(e){}
+
+        const sock = new SockJS(WS_ENDPOINT);
+        stompClient = Stomp.over(sock);
+        stompClient.debug = null;
+
+        stompClient.connect({ Authorization: 'Bearer ' + token }, frame => {
+            stompConnected = true;
+            setConnStatus('Connected', true);
+            console.log('STOMP connected', frame);
+
+            // subscribe to personal queue (server sends to user)
+            stompClient.subscribe(USER_QUEUE, msg => {
+                try{
+                    const body = JSON.parse(msg.body);
+                    // body could be ChatMessageDTO containing roomId or sender/recipient details
+                    const roomId = body.roomId || body.room?.id || body.chatRoomId || null;
+                    const from = (body.sender && body.sender.username) ? body.sender.username : (body.senderUsername || body.from || body.fromUser || '');
+                    const to   = (body.recipient && body.recipient.username) ? body.recipient.username : (body.recipientUsername || body.to || '');
+                    const content = body.content || body.message || '';
+                    const time = new Date(body.timestamp || body.createdAt || Date.now()).getTime();
+
+                    const payload = { from, to, message: content, time, roomId };
+
+                    // If roomId present, push to messagesMap[roomId]
+                    if(roomId){
+                        messagesMap[roomId] = messagesMap[roomId] || [];
+                        messagesMap[roomId].push(payload);
+                        // if currently selected that room, append
+                        if(selectedRoom && selectedRoom.id === roomId){
+                            appendMessageToUI(payload, payload.from === currentUser);
+                        } else {
+                            // highlight room in list (brief border)
+                            highlightRoom(roomId);
+                        }
+                        return;
+                    }
+
+                    // fallback: try to find room by sender/recipient matching rooms array
+                    const matched = rooms.find(r => (r.other && r.other.username === from) || (r.participant1?.username === from) || (r.participant2?.username === from));
+                    if(matched){
+                        const rid = matched.id;
+                        messagesMap[rid] = messagesMap[rid] || [];
+                        messagesMap[rid].push(payload);
+                        if(selectedRoom && selectedRoom.id === rid) appendMessageToUI(payload, payload.from === currentUser);
+                        else highlightRoom(rid);
+                    } else {
+                        console.warn('incoming message not matched to any room', payload);
+                    }
+                }catch(e){
+                    console.error('WS parse error', e, msg.body);
+                }
+            });
+
+        }, err => {
+            console.error('STOMP error', err);
+            setConnStatus('Disconnected', false);
+            stompConnected = false;
+        });
+    }
+
+    function highlightRoom(roomId){
+        // simple visual highlight for room item (find by index)
+        const idx = rooms.findIndex(r => r.id === roomId);
+        if(idx >= 0){
+            const node = roomsList.children[idx];
+            if(node){
+                node.style.borderLeft = '3px solid var(--accent)';
+                setTimeout(()=> node.style.borderLeft = '', 2000);
+            }
+        }
+    }
+
+    /* ====== SENDING ====== */
+    sendBtn.addEventListener('click', sendMessage);
+    messageInput.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); sendMessage(); }});
+
+    function sendMessage(){
+        if(!selectedRoom) return alert('Select a room first');
+        const text = messageInput.value.trim();
+        if(!text) return;
+
+        // Determine recipient username (other participant)
+        const recipient = selectedRoom.other?.username || null;
+        const payload = {
+            recipient,
+            content: text,
+            roomId: selectedRoom.id
+        };
+
+        // send via STOMP
+        try{
+            stompClient.send(SEND_DEST, {}, JSON.stringify(payload));
+        }catch(e){
+            console.error('WS send error', e);
+            alert('Not connected to websocket');
+            return;
+        }
+
+        // optimistic UI update
+        const msg = { from: currentUser, to: recipient, message: text, time: Date.now(), roomId: selectedRoom.id };
+        messagesMap[selectedRoom.id] = messagesMap[selectedRoom.id] || [];
+        messagesMap[selectedRoom.id].push(msg);
+        appendMessageToUI(msg, true);
+
+        // clear input
+        messageInput.value = '';
+    }
+
+    /* ====== REFRESH ROOMS / SEARCH ====== */
+    refreshRoomsBtn?.addEventListener('click', loadRooms);
+    searchInput?.addEventListener('input', ()=>{
+        const q = (searchInput.value||'').trim().toLowerCase();
+        if(!q) { renderRooms(); return; }
+        // filter rooms by other username
+        const filtered = rooms.filter(r => (r.other && r.other.username && r.other.username.toLowerCase().includes(q)) || (('Room ' + r.id).toLowerCase().includes(q)));
+        roomsList.innerHTML = '';
+        if(filtered.length === 0) { roomsList.innerHTML = '<div class="muted">No matches</div>'; return; }
+        filtered.forEach(room => {
+            const el = document.createElement('div');
+            el.className = 'room-item';
+            const avatar = document.createElement('div'); avatar.className='avatar';
+            avatar.textContent = (room.other && room.other.username) ? room.other.username.charAt(0).toUpperCase() : 'R';
+            const meta = document.createElement('div');
+            meta.innerHTML = `<div style="font-weight:600">${room.other?.username || ('Room ' + room.id)}</div>
+                      <div class="muted" style="font-size:12px">${room.lastMessagePreview || ''}</div>`;
+            el.appendChild(avatar); el.appendChild(meta);
+            el.addEventListener('click', ()=> selectRoom(room));
+            roomsList.appendChild(el);
+        });
+    });
+
+    /* ====== INIT ====== */
+    function init(){
+        // show auth or app based on token
+        if(isAuthenticated && token && currentUser){
+            // hide signup/login and show app
+            loginView.style.display='none'; signupView.style.display='none';
+            showAppUI();
+            loggedAs.textContent = 'Logged in as ' + currentUser;
+            loadRooms();
+            connectWebSocket();
+        } else {
+            showAuthUI();
+            loginView.style.display='block';
+            signupView.style.display='none';
+            setConnStatus('Not connected', false);
+        }
+    }
+    init();
+
+</script>
+</body>
+</html>
